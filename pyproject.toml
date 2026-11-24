@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "defradb"
+version = "0.1.0"
+description = "Embed DefraDB in Python applications, through the C API of defradb.rs"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "BSL-1.1" }
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+]
+
+[project.urls]
+Homepage = "https://github.com/sourcenetwork/defradb-python-sdk"
+DefraDB = "https://github.com/sourcenetwork/defradb.rs"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+packages = ["defradb"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+defradb = ["_lib/*.so", "_lib/*.dylib"]

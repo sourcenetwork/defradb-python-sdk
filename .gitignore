@@ -1,0 +1,6 @@
+build/
+dist/
+*.egg-info/
+__pycache__/
+src/defradb/_capi.py
+src/defradb/_lib/
