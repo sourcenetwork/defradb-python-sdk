@@ -27,7 +27,7 @@ The script:
 
 Options:
 
-- `--features <list>` replaces the `ffi` crate's default features, for example `--features native,wasmtime-runtime,vera,libp2p,profiling` to add profiling to the defaults.
+- `--features <list>` replaces the `ffi` crate's default features, for example `--features native,wasmtime-runtime,p2p,profiling` to add profiling to the defaults (`native`, `wasmtime-runtime` and `p2p`, which runs P2P over pinc).
 - `--cleanup` removes the generated header, bindings and native library after packaging.
 - `PYTHON=<interpreter>` selects the Python that generates the bindings and builds the wheel (default `python3`).
 - `--help` displays usage.

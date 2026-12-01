@@ -8,14 +8,16 @@
 # by the Apache License, Version 2.0, included in the file
 # licenses/APL.txt.
 
-"""DefraRemoteSigner and DefraReplicationFilter.
+"""DefraRemoteSigner, DefraReplicationFilter and DefraPeerKeyring.
 
-Both are single-method interfaces, as in the Java SDK. Wherever the SDK takes
-one, it also takes a plain function with the same parameters, as Java takes
-a lambda.
+The first two are single-method interfaces, as in the Java SDK. Wherever the
+SDK takes one, it also takes a plain function with the same parameters, as
+Java takes a lambda. DefraPeerKeyring has two methods, so it is always an
+instance.
 """
 
 from abc import ABC, abstractmethod
+from typing import Optional
 
 
 class DefraRemoteSigner(ABC):
@@ -66,4 +68,34 @@ class DefraReplicationFilter(ABC):
             JSON object; an encrypted field, or one that has not arrived, is
             absent
         :returns: ``True`` to keep the document, ``False`` to refuse it
+        """
+
+
+class DefraPeerKeyring(ABC):
+    """Keeps a node's peer key in a keystore the application owns (the
+    platform keychain, an HSM-backed store) instead of in plaintext in the
+    node's store.
+
+    Set one as :attr:`DefraNodeInitOptions.peer_keyring`. The node reads its
+    key under the name ``peer-key`` when it starts, and stores a new one there
+    on its first start. Both methods run on the node's network thread while it
+    starts: they must be quick, must not block on a prompt, must be
+    thread-safe, and must not call back into DefraDB. An exception fails the
+    node's start; it never falls back to the store. Use one keyring namespace
+    per node.
+    """
+
+    @abstractmethod
+    def get(self, name: str) -> Optional[bytes]:
+        """The key stored under ``name``, or ``None`` when there is none.
+
+        :param name: the key's name, for example ``peer-key``
+        """
+
+    @abstractmethod
+    def set(self, name: str, key: bytes) -> None:
+        """Stores ``key`` under ``name``, replacing any key stored there.
+
+        :param name: the key's name, for example ``peer-key``
+        :param key: the key's bytes
         """

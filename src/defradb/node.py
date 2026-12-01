@@ -75,16 +75,22 @@ class DefraNode(_Target):
         filter_handle = (
             _callbacks.filter(options.replication_filter) if options.replication_filter is not None else 0
         )
+        # The keyring stays registered until the node closes: the node may
+        # call it for as long as it runs.
+        keyring_handle = _callbacks.keyring(options.peer_keyring) if options.peer_keyring is not None else 0
         try:
-            result = _ops.node_new(options, filter_handle)
+            result = _ops.node_new(options, filter_handle, keyring_handle)
         except BaseException:
             _callbacks.release_filter(filter_handle)
+            _callbacks.release_keyring(keyring_handle)
             raise
         if result.status != 0:
             _callbacks.release_filter(filter_handle)
+            _callbacks.release_keyring(keyring_handle)
             raise DefraException(result.error)
         self._target = result.handle
         self._replication_filter = filter_handle
+        self._peer_keyring = keyring_handle
         self._subscriptions: Dict[str, _Subscription] = {}
         self._subscriptions_lock = threading.Lock()
         self._callback_executor = ThreadPoolExecutor(thread_name_prefix="defra-subscription")
@@ -121,6 +127,7 @@ class DefraNode(_Target):
         if result.status != 0:
             raise DefraException(result.error)
         _callbacks.release_filter(self._replication_filter)
+        _callbacks.release_keyring(self._peer_keyring)
 
     def __enter__(self) -> "DefraNode":
         return self

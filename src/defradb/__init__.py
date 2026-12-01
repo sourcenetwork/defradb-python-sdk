@@ -18,7 +18,7 @@ of DefraDB. Start with :class:`DefraNode`.
 from .collection import DefraCollection
 from .exceptions import DefraException, DefraSignRetryableException
 from .identity import DefraIdentity
-from .interfaces import DefraRemoteSigner, DefraReplicationFilter
+from .interfaces import DefraPeerKeyring, DefraRemoteSigner, DefraReplicationFilter
 from .node import DefraNode
 from .options import DefraCollectionOptions, DefraNodeInitOptions
 from .transaction import DefraTransaction
@@ -30,6 +30,7 @@ __all__ = [
     "DefraIdentity",
     "DefraNode",
     "DefraNodeInitOptions",
+    "DefraPeerKeyring",
     "DefraRemoteSigner",
     "DefraReplicationFilter",
     "DefraSignRetryableException",

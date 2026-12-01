@@ -146,8 +146,11 @@ def generate(header):
     for name, value in defines:
         out.append("%s = %s" % (name, value))
     out.append("")
+    # No instance dict: assigning a field the header does not have (one a
+    # newer defradb.rs removed) raises AttributeError instead of silently
+    # setting a Python attribute DefraDB never reads.
     for name in structs:
-        out.append("class %s(ctypes.Structure):\n    pass\n" % name)
+        out.append("class %s(ctypes.Structure):\n    __slots__ = ()\n" % name)
     for name, fields in structs.items():
         out.append("%s._fields_ = [" % name)
         for field in fields:
