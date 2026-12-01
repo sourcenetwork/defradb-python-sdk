@@ -8,11 +8,12 @@
 # by the Apache License, Version 2.0, included in the file
 # licenses/APL.txt.
 
-"""What DefraDB calls back into: pending asynchronous queries, remote signers
-and replication filters, each under a numeric handle passed to the C API and
-back. DefraDB calls these functions on its own threads, which must not wait
-on application code, so anything slow (completing a future, signing) moves
-to an SDK thread first."""
+"""What DefraDB calls back into: pending asynchronous queries, remote signers,
+replication filters and peer keyrings, each under a numeric handle passed to
+the C API and back. DefraDB calls these functions on its own threads, which
+must not wait on application code, so anything slow (completing a future,
+signing) moves to an SDK thread first. Replication filters and peer keyrings
+answer synchronously, so they run on DefraDB's thread and must be quick."""
 
 from __future__ import annotations
 
@@ -219,3 +220,69 @@ def _on_replication_filter(context, collection_id, collection_name, doc_id, fiel
 
 
 ON_REPLICATION_FILTER = _field_type(_capi.DefraNodeInitOptions, "replication_filter")(_on_replication_filter)
+
+
+# -----------------------------------------------------------------------------
+# Peer keyrings
+# -----------------------------------------------------------------------------
+
+KEYRING_NOT_FOUND = getattr(_capi, "DEFRA_KEYRING_NOT_FOUND", 1)
+# Any other nonzero status is a keystore failure, which stops the node.
+KEYRING_FAILED = KEYRING_NOT_FOUND + 1
+_keyrings: Dict[int, object] = {}
+
+
+def keyring(peer_keyring) -> int:
+    """A handle for ``peer_keyring``, kept until :func:`release_keyring`
+    after its node closes."""
+    handle = _handle()
+    with _lock:
+        _keyrings[handle] = peer_keyring
+    return handle
+
+
+def release_keyring(handle: int) -> None:
+    with _lock:
+        _keyrings.pop(handle, None)
+
+
+def _keyring(context):
+    with _lock:
+        return _keyrings.get(context)
+
+
+def _on_keyring_get(context, name, out_key, out_key_capacity, out_key_len):
+    # Reads the key stored under `name`. DefraDB calls this on its network
+    # thread and waits for the answer, so it runs here, not on an SDK thread.
+    # An exception, or a keyring released with its node, is a failure: the
+    # node does not start rather than fall back to its store.
+    try:
+        target = _keyring(context)
+        if target is None:
+            return KEYRING_FAILED
+        key = target.get(text(name))
+        if key is None:
+            return KEYRING_NOT_FOUND
+        key = bytes(key)
+        out_key_len[0] = len(key)
+        if len(key) <= out_key_capacity:
+            ctypes.memmove(out_key, key, len(key))
+        return 0
+    except BaseException:
+        return KEYRING_FAILED
+
+
+def _on_keyring_set(context, name, key, key_len):
+    # Stores `key_len` bytes under `name`, replacing any key stored there.
+    try:
+        target = _keyring(context)
+        if target is None:
+            return KEYRING_FAILED
+        target.set(text(name), ctypes.string_at(key, key_len))
+        return 0
+    except BaseException:
+        return KEYRING_FAILED
+
+
+ON_KEYRING_GET = _field_type(_capi.DefraNodeInitOptions, "peer_keyring_get")(_on_keyring_get)
+ON_KEYRING_SET = _field_type(_capi.DefraNodeInitOptions, "peer_keyring_set")(_on_keyring_set)

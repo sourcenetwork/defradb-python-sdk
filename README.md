@@ -84,6 +84,8 @@ except DefraException as error:
     print(error)
 ```
 
+Peer-to-peer networking runs over pinc. A node binds one UDP `ip:port` (`listening_addresses = "127.0.0.1:0"` picks a free loopback port; empty does the same), and `get_p2p_info()` lists the addresses other nodes reach it at, as `<peer id>@<ip>:<port>`. Those are the addresses `connect_p2p_peers`, `add_p2p_replicator` and the `peers` option take. Topic broadcasts reach other nodes through the hubs named in `pinc_hubs`. To keep the node's peer key in a platform keystore rather than its store, set `peer_keyring` to a `DefraPeerKeyring`.
+
 `DefraNode` is the main SDK entry point. Its methods return the JSON strings DefraDB answers with, and raise `DefraException` when a native operation fails. Close a node with `close()`, or use it as a context manager as above.
 
 ## From the Java SDK

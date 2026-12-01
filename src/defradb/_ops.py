@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import Optional
 
 from . import _capi
-from ._callbacks import ON_QUERY_RESULT, ON_REPLICATION_FILTER, ON_SIGN
+from ._callbacks import ON_KEYRING_GET, ON_KEYRING_SET, ON_QUERY_RESULT, ON_REPLICATION_FILTER, ON_SIGN
 from ._native import (
     Buffers,
     C,
@@ -367,7 +367,7 @@ def view_refresh(target, options, identity) -> DefraResult:
 # -----------------------------------------------------------------------------
 
 
-def node_new(options: DefraNodeInitOptions, replication_filter: int) -> DefraHandleResult:
+def node_new(options: DefraNodeInitOptions, replication_filter: int, peer_keyring: int = 0) -> DefraHandleResult:
     with Buffers() as buffers:
         o = options
         opts = _capi.DefraNodeInitOptions()
@@ -418,16 +418,8 @@ def node_new(options: DefraNodeInitOptions, replication_filter: int) -> DefraHan
 
         opts.vera_chain_id = utf8(o.vera_chain_id)
         opts.vera_signer_key, opts.vera_signer_key_len = buffers.bytes_of(o.vera_signer_key, secret=True)
-        opts.p2p_transport = utf8(o.p2p_transport)
-        opts.iroh_relay_url = utf8(o.iroh_relay_url)
-        opts.iroh_relay_mode = utf8(o.iroh_relay_mode)
-        opts.iroh_relay_urls_json = utf8(o.iroh_relay_urls_json)
-        opts.iroh_bind_addr = utf8(o.iroh_bind_address)
-        opts.iroh_bind_port = o.iroh_bind_port
-        opts.iroh_disable_discovery = _b(o.iroh_disable_discovery)
-        opts.iroh_discovery_origin_domain = utf8(o.iroh_discovery_origin_domain)
-        opts.iroh_pkarr_relay_url = utf8(o.iroh_pkarr_relay_url)
-        opts.iroh_key_path = utf8(o.iroh_key_path)
+        opts.pinc_hubs = utf8(o.pinc_hubs)
+        opts.pinc_allowed_peers = utf8(o.pinc_allowed_peers)
         opts.max_concurrent_dag_fetches = o.max_concurrent_dag_fetches
         opts.max_concurrent_push_tasks = o.max_concurrent_push_tasks
         opts.max_doc_sync_request_doc_ids = o.max_doc_sync_request_doc_ids
@@ -436,10 +428,10 @@ def node_new(options: DefraNodeInitOptions, replication_filter: int) -> DefraHan
         if replication_filter != 0:
             opts.replication_filter = ON_REPLICATION_FILTER
             opts.replication_filter_context = replication_filter
-        opts.p2p_resource_memory_mib = o.p2p_resource_memory_mib
-        opts.p2p_resource_file_descriptors = o.p2p_resource_file_descriptors
-        opts.p2p_max_streams_per_peer = o.p2p_max_streams_per_peer
-        opts.disable_p2p_listen = _b(o.disable_p2p_listen)
+        if peer_keyring != 0:
+            opts.peer_keyring_get = ON_KEYRING_GET
+            opts.peer_keyring_set = ON_KEYRING_SET
+            opts.peer_keyring_context = peer_keyring
 
         return handle_result(sized(C.defra_node_new_sized, opts), "node_ptr", C.defra_new_node_result_free)
 

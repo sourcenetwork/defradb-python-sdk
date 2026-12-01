@@ -33,6 +33,7 @@ from defradb import (
     DefraException,
     DefraNode,
     DefraNodeInitOptions,
+    DefraPeerKeyring,
 )
 
 failures = []
@@ -276,6 +277,7 @@ def main():
 
     document_access_control(node, owner, reader)
     rust_additions(node, owner, collection)
+    pinc_options()
     rest(node, doc_id)
 
 
@@ -395,9 +397,10 @@ def rest(node, doc_id):
     # Peer-to-peer: refused without P2P, working on a node with it.
     reaches("get_p2p_info without P2P", node.get_p2p_info)
     p2p = ok("new DefraNode with P2P",
-             lambda: DefraNode(in_memory(disable_p2p=False, listening_addresses="/ip4/127.0.0.1/tcp/0")))
+             lambda: DefraNode(in_memory(disable_p2p=False, listening_addresses="127.0.0.1:0")))
     if p2p is not None:
         peer = "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN"
+        peer_address = peer + "@127.0.0.1:1"
         ok("p2p add_collection", lambda: p2p.add_collection("type User { name: String }"))
         info = ok("get_p2p_info", p2p.get_p2p_info)
         ok("list_p2p_active_peers", p2p.list_p2p_active_peers)
@@ -409,8 +412,8 @@ def rest(node, doc_id):
         ok("list_p2p_documents", p2p.list_p2p_documents)
         reaches("delete_p2p_document", lambda: p2p.delete_p2p_document(p2p_doc_id))
         ok("list_p2p_replicators", p2p.list_p2p_replicators)
-        reaches("connect_p2p_peers", lambda: p2p.connect_p2p_peers("/ip4/127.0.0.1/tcp/1/p2p/" + peer))
-        reaches("disconnect_p2p_peers", lambda: p2p.disconnect_p2p_peers(peer))
+        reaches("connect_p2p_peers", lambda: p2p.connect_p2p_peers(peer_address))
+        reaches("disconnect_p2p_peers", lambda: p2p.disconnect_p2p_peers(peer_address))
         reaches("add_p2p_replicator", lambda: p2p.add_p2p_replicator("User", info or ""))
         reaches("delete_p2p_replicator", lambda: p2p.delete_p2p_replicator("User", peer))
         version_id = lambda: p2p.get_collection_by_name("User").version_id()  # noqa: E731
@@ -539,7 +542,9 @@ def p256_identity():
 
 
 def addresses(info):
-    return re.findall(r"/ip4/127\.0\.0\.1/tcp/\d+/p2p/\w+", info or "")
+    """The loopback pinc addresses (``<peer id>@127.0.0.1:<port>``) in
+    get_p2p_info's JSON array."""
+    return [a for a in json.loads(info or "[]") if "@127.0.0.1:" in a]
 
 
 def rust_additions(node, owner, collection):
@@ -647,8 +652,8 @@ def rust_additions(node, owner, collection):
         return "skip" not in fields_json
 
     receiver = ok("new receiver with a replication filter", lambda: DefraNode(in_memory(
-        disable_p2p=False, listening_addresses="/ip4/127.0.0.1/tcp/0", replication_filter=keep)))
-    sender = ok("new sender", lambda: DefraNode(in_memory(disable_p2p=False, listening_addresses="/ip4/127.0.0.1/tcp/0")))
+        disable_p2p=False, listening_addresses="127.0.0.1:0", replication_filter=keep)))
+    sender = ok("new sender", lambda: DefraNode(in_memory(disable_p2p=False, listening_addresses="127.0.0.1:0")))
     if receiver is not None and sender is not None:
         items = named("Item")
         ok("receiver add_collection", lambda: receiver.add_collection("type Item { name: String }"))
@@ -693,12 +698,108 @@ def rust_additions(node, owner, collection):
         reaches("get_shareable_address", lambda: sender.get_shareable_address(None))
         reaches("get_sync_status", lambda: sender.get_sync_status(None))
         reaches("notify_network_change", lambda: sender.notify_network_change(None))
-        receiver_peer = receiver_addresses[0].split("/p2p/")[-1] if receiver_addresses else ""
+        receiver_peer = receiver_addresses[0].split("@")[0] if receiver_addresses else ""
         reaches("get_peer_details", lambda: sender.get_peer_details(receiver_peer, None))
     if sender is not None:
         ok("close sender", sender.close)
     if receiver is not None:
         ok("close receiver", receiver.close)
+
+
+class MemoryKeyring(DefraPeerKeyring):
+    """A keyring in a dict, recording each call."""
+
+    def __init__(self):
+        self.keys = {}
+        self.calls = []
+
+    def get(self, name):
+        self.calls.append(("get", name))
+        return self.keys.get(name)
+
+    def set(self, name, key):
+        self.calls.append(("set", name))
+        self.keys[name] = bytes(key)
+
+
+def peer_id_of(node):
+    """The peer ID in a node's first pinc address, once it listens."""
+    for _ in range(50):
+        found = addresses(node.get_p2p_info())
+        if found:
+            return found[0].split("@")[0]
+        time.sleep(0.2)
+    return None
+
+
+def pinc_options():
+    """The pinc fields of DefraNodeInitOptions, and the host peer keyring."""
+    global passed
+    options = DefraNodeInitOptions()
+    for removed in ("p2p_transport", "iroh_relay_url", "disable_p2p_listen", "p2p_max_streams_per_peer"):
+        try:
+            setattr(options, removed, "x")
+            failures.append("setting removed option %s: not refused" % removed)
+        except AttributeError:
+            passed += 1
+
+    refuses("listening_addresses is one address",
+            "one address",
+            lambda: DefraNode(in_memory(disable_p2p=False, listening_addresses="127.0.0.1:0,127.0.0.1:0")))
+    refuses("a multiaddr is not a pinc address",
+            "listening address",
+            lambda: DefraNode(in_memory(disable_p2p=False, listening_addresses="/ip4/127.0.0.1/udp/0")))
+    allowed = ok("new DefraNode with pinc_allowed_peers", lambda: DefraNode(in_memory(
+        disable_p2p=False, listening_addresses="127.0.0.1:0", pinc_allowed_peers="0000000000000000000000000000000000000000000000000000000000000000")))
+    if allowed is not None:
+        ok("close pinc_allowed_peers node", allowed.close)
+
+    directory = tempfile.mkdtemp()
+    path = os.path.join(directory, "node")
+    keyring = MemoryKeyring()
+
+    def keyring_node(ring):
+        options = DefraNodeInitOptions()
+        options.db_path = path
+        options.disable_p2p = False
+        options.listening_addresses = "127.0.0.1:0"
+        options.peer_keyring = ring
+        return DefraNode(options)
+
+    first = ok("new DefraNode with a peer keyring", lambda: keyring_node(keyring))
+    if first is None:
+        return
+    first_id = peer_id_of(first)
+    ok("close keyring node", first.close)
+    check("the node stores its peer key in the keyring", ("set", "peer-key") in keyring.calls, keyring.calls)
+    check("the key is not empty", len(keyring.keys.get("peer-key", b"")) > 0, keyring.keys)
+
+    again = ok("reopen with the keyring", lambda: keyring_node(keyring))
+    if again is not None:
+        check("the keyring keeps the peer ID", peer_id_of(again) == first_id and first_id is not None,
+              "%s then %s" % (first_id, peer_id_of(again)))
+        ok("close reopened keyring node", again.close)
+    try:
+        keyring_node(None).close()
+        failures.append("a keyring store opened without its keyring")
+    except DefraException:
+        passed += 1
+
+    class FailingKeyring(MemoryKeyring):
+        def get(self, name):
+            raise OSError("keystore locked")
+
+    fresh = os.path.join(directory, "fresh")
+    try:
+        options = DefraNodeInitOptions()
+        options.db_path = fresh
+        options.disable_p2p = False
+        options.listening_addresses = "127.0.0.1:0"
+        options.peer_keyring = FailingKeyring()
+        DefraNode(options).close()
+        failures.append("a failing keyring did not stop the node")
+    except DefraException:
+        passed += 1
 
 
 def report():

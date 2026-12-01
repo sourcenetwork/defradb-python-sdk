@@ -42,14 +42,25 @@ class DefraNodeInitOptions:
     """Configures the node :class:`DefraNode` creates.
 
     The defaults match the Java SDK's: an on-disk store, and P2P networking
-    off (set ``disable_p2p`` to ``False`` to start it).
+    off (set ``disable_p2p`` to ``False`` to start it). P2P runs over pinc,
+    DefraDB's only transport: a node binds one UDP address, and peers are
+    named ``<peer id>@<udp address>``, the form
+    :meth:`DefraNode.get_p2p_info` lists.
+
+    Only the attributes below exist: setting any other, such as a libp2p or
+    iroh option of an earlier release, raises ``AttributeError`` rather than
+    being ignored.
 
     Attributes:
         db_path: Filesystem path for the database store.
-        listening_addresses: Comma-separated P2P listen addresses.
-        replicator_retry_intervals: Comma-separated replicator retry
-            intervals, in seconds.
-        peers: Comma-separated bootstrap peer addresses.
+        listening_addresses: The UDP address the pinc endpoint binds, one
+            ``ip:port`` such as ``"127.0.0.1:0"``. Empty binds loopback on a
+            port the OS picks, so only this host can connect;
+            ``"0.0.0.0:<port>"`` listens on every interface.
+        replicator_retry_intervals: Comma-separated whole seconds between
+            replicator retries, the last one repeating; empty for the default.
+        peers: Comma-separated pinc addresses (``<peer id>@<udp address>``)
+            of peers to connect to once started.
         identity: Identity used by the node, or ``None`` if unspecified.
         in_memory: Whether the database store runs in memory.
         disable_p2p: Whether P2P networking is disabled.
@@ -58,64 +69,61 @@ class DefraNodeInitOptions:
         enable_node_acp: Whether node access control is enabled.
         max_transaction_retries: Maximum number of retries per transaction;
             zero uses the DefraDB default.
-        store_type: Store implementation name, such as ``badger`` or
-            ``memory``.
-        badger_file_size: Maximum store value-log file size in bytes.
-        badger_encryption_key: Store encryption key, or ``None`` if
-            encryption is disabled.
+        store_type: Store implementation: ``"regolith"`` (the default) or
+            ``"memory"``; ``"badger"``, the Go name, means ``"regolith"``.
+        badger_file_size: The store's compaction output target in bytes (the
+            Go Badger value log file size); 0 for the default.
+        badger_encryption_key: 32-byte key encrypting the store at rest, or
+            ``None`` if encryption is disabled.
         enable_signing: Has no effect: blocks are signed by default.
             Deprecated: use ``disable_signing`` to turn block signing off.
-        searchable_encryption_key: Key used for searchable encryption, or
-            ``None`` if disabled.
-        p2p_block_sync_timeout_ms: Timeout in milliseconds for synchronizing
-            block links over P2P.
-        lens_pool_size: Number of lens runtime instances in the pool.
+        searchable_encryption_key: 32-byte key used for searchable
+            encryption, or ``None`` if disabled.
+        p2p_block_sync_timeout_ms: Milliseconds a P2P block sync may take
+            before it is abandoned; 0 for the default (30 s).
+        lens_pool_size: Lens runtime pool size. Not supported yet: must be 0.
         chunk_size: Blockstore chunk size; zero uses the DefraDB default.
-        enable_pub_sub: Whether the P2P PubSub system is enabled.
-        enable_relay: Whether the P2P relay system is enabled.
-        enable_clear_backoff_on_retry: Whether connection backoff is cleared
-            before retrying.
-        p2p_private_key: Private key for the P2P node, or ``None`` to
-            generate one.
-        http_address: Address on which the HTTP API listens.
-        http_allowed_origins: Comma-separated origins allowed by HTTP CORS
-            handling.
-        tls_cert_path: Path to the HTTP TLS certificate.
-        tls_key_path: Path to the HTTP TLS private key.
-        http_read_timeout_ms: HTTP connection read timeout in milliseconds.
-        http_write_timeout_ms: HTTP connection write timeout in milliseconds.
-        http_idle_timeout_ms: HTTP connection idle timeout in milliseconds.
-        document_acp_type: Document ACP implementation: ``none``, ``local``
-            or ``remote``.
-        document_acp_path: Filesystem path for the document ACP system.
-        remote_dac_log_id: Log identifier used by remote document ACP.
-        remote_dac_grpc_address: gRPC address used by remote document ACP.
-        remote_dac_comet_rpc_address: Comet RPC address used by remote
-            document ACP.
-        node_acp_path: Filesystem path for the node ACP system.
+        enable_pub_sub: Has no effect: a pinc node always runs topics, through
+            ``pinc_hubs``. Kept from the Go GossipSub switch.
+        enable_relay: Has no effect: a pinc node reaches a peer behind a NAT
+            only through a hub started with ``defradb hub --relay``. Kept from
+            the Go relay client switch, and reported back as set.
+        enable_clear_backoff_on_retry: Clear dial backoff before retrying a
+            replicator. Not supported yet: must be ``False``.
+        p2p_private_key: The Ed25519 private key (its 32-byte seed, or seed
+            and public key) the node's peer identity uses for this start, or
+            ``None`` for the node's stored key. It is never recorded in the
+            store.
+        http_address: HTTP API address. Not supported: must be empty.
+        http_allowed_origins: Comma-separated CORS origins. Not supported.
+        tls_cert_path: HTTP TLS certificate path. Not supported.
+        tls_key_path: HTTP TLS private key path. Not supported.
+        http_read_timeout_ms: HTTP read timeout in milliseconds. Not
+            supported.
+        http_write_timeout_ms: HTTP write timeout in milliseconds. Not
+            supported.
+        http_idle_timeout_ms: HTTP idle timeout in milliseconds. Not
+            supported.
+        document_acp_type: Document ACP: ``"local"`` (the default).
+        document_acp_path: Not supported: document ACP lives in the node's
+            store. Must be empty.
+        remote_dac_log_id: Unsupported remote ACP option: must be empty.
+        remote_dac_grpc_address: Unsupported remote ACP option: must be
+            empty.
+        remote_dac_comet_rpc_address: Unsupported remote ACP option: must be
+            empty.
+        node_acp_path: Not supported: node ACP lives in the node's store.
+            Must be empty.
         disable_signing: Run without signing blocks. Signing is on by
             default, with the node identity or a generated key.
-        vera_chain_id: Vera chain ID, for example ``"vera-test"``.
-        vera_signer_key: Raw 32-byte secp256k1 private key that signs this
-            node's Vera transactions; ``None`` for none.
-        p2p_transport: P2P transport: ``"libp2p"`` (the default) or
-            ``"iroh"``.
-        iroh_relay_url: Iroh relay URL; empty for none.
-        iroh_relay_mode: Iroh relay mode: ``"default"``, ``"disabled"`` or
-            ``"custom"``; empty for the default.
-        iroh_relay_urls_json: Relay URLs for the ``"custom"`` iroh relay
-            mode, as a JSON array of strings.
-        iroh_bind_address: Address the iroh endpoint binds to, for example
-            ``"127.0.0.1"``; empty for any.
-        iroh_bind_port: UDP port the iroh endpoint binds to; 0 lets the
-            system pick.
-        iroh_disable_discovery: Run iroh without peer discovery.
-        iroh_discovery_origin_domain: DNS origin domain for iroh discovery;
-            empty for the default.
-        iroh_pkarr_relay_url: Pkarr relay URL iroh discovery publishes to;
-            empty for the default.
-        iroh_key_path: An iroh key file from before the node shared one peer
-            key across transports, imported when the store has none.
+        vera_chain_id: Unsupported remote ACP option: must be empty.
+        vera_signer_key: Unsupported remote ACP option: must be ``None``.
+        pinc_hubs: Comma-separated pinc hubs topics run through, each
+            ``<peer id>@<udp address>``, at most four. Topic broadcasts and
+            the KMS key exchange reach peers only through a hub.
+        pinc_allowed_peers: Comma-separated peer IDs (64 lowercase hex
+            characters each) allowed to open an inbound connection; empty
+            admits every peer.
         max_concurrent_dag_fetches: Most DAG fetches in flight at once; 0 for
             the default.
         max_concurrent_push_tasks: Most pushes to peers in flight at once; 0
@@ -128,16 +136,63 @@ class DefraNodeInitOptions:
         replication_filter: Decides which replicated documents the node
             keeps: a :class:`DefraReplicationFilter`, or a function with the
             parameters of its ``keep``; ``None`` keeps them all.
-        p2p_resource_memory_mib: Memory the libp2p resource manager allows,
-            in MiB; 0 for the default.
-        p2p_resource_file_descriptors: File descriptors the libp2p resource
-            manager allows, used only with ``p2p_resource_memory_mib``; 0 for
-            the default.
-        p2p_max_streams_per_peer: Most streams one peer may hold open; 0 for
-            the default.
-        disable_p2p_listen: Run libp2p dial-only: it connects out but accepts
-            no connections. Refused together with ``listening_addresses``.
+        peer_keyring: Keeps the node's peer key in a keystore the application
+            owns instead of in the store: a :class:`DefraPeerKeyring`, or
+            ``None`` for the store. A store started with a keyring is refused
+            without one, and a store that already holds a plaintext peer key
+            is refused with one. ``p2p_private_key``, when set, wins and
+            leaves the keyring alone.
     """
+
+    __slots__ = (
+        "db_path",
+        "listening_addresses",
+        "replicator_retry_intervals",
+        "peers",
+        "identity",
+        "in_memory",
+        "disable_p2p",
+        "disable_api",
+        "enable_node_acp",
+        "max_transaction_retries",
+        "store_type",
+        "badger_file_size",
+        "badger_encryption_key",
+        "enable_signing",
+        "searchable_encryption_key",
+        "p2p_block_sync_timeout_ms",
+        "lens_pool_size",
+        "chunk_size",
+        "enable_pub_sub",
+        "enable_relay",
+        "enable_clear_backoff_on_retry",
+        "p2p_private_key",
+        "http_address",
+        "http_allowed_origins",
+        "tls_cert_path",
+        "tls_key_path",
+        "http_read_timeout_ms",
+        "http_write_timeout_ms",
+        "http_idle_timeout_ms",
+        "document_acp_type",
+        "document_acp_path",
+        "remote_dac_log_id",
+        "remote_dac_grpc_address",
+        "remote_dac_comet_rpc_address",
+        "node_acp_path",
+        "disable_signing",
+        "vera_chain_id",
+        "vera_signer_key",
+        "pinc_hubs",
+        "pinc_allowed_peers",
+        "max_concurrent_dag_fetches",
+        "max_concurrent_push_tasks",
+        "max_doc_sync_request_doc_ids",
+        "rate_limit_burst",
+        "rate_limit_rate",
+        "replication_filter",
+        "peer_keyring",
+    )
 
     def __init__(self) -> None:
         self.db_path = ""
@@ -178,23 +233,12 @@ class DefraNodeInitOptions:
         self.disable_signing = False
         self.vera_chain_id = ""
         self.vera_signer_key: Optional[bytes] = None
-        self.p2p_transport = ""
-        self.iroh_relay_url = ""
-        self.iroh_relay_mode = ""
-        self.iroh_relay_urls_json = ""
-        self.iroh_bind_address = ""
-        self.iroh_bind_port = 0
-        self.iroh_disable_discovery = False
-        self.iroh_discovery_origin_domain = ""
-        self.iroh_pkarr_relay_url = ""
-        self.iroh_key_path = ""
+        self.pinc_hubs = ""
+        self.pinc_allowed_peers = ""
         self.max_concurrent_dag_fetches = 0
         self.max_concurrent_push_tasks = 0
         self.max_doc_sync_request_doc_ids = 0
         self.rate_limit_burst = 0
         self.rate_limit_rate = 0.0
         self.replication_filter = None
-        self.p2p_resource_memory_mib = 0
-        self.p2p_resource_file_descriptors = 0
-        self.p2p_max_streams_per_peer = 0
-        self.disable_p2p_listen = False
+        self.peer_keyring = None
