@@ -14,6 +14,7 @@ Read the DefraDB documentation at [docs.source.network](https://docs.source.netw
 - [Build](#build)
 - [Install](#install)
 - [Start a node](#start-a-node)
+- [Sync over your own radio](#sync-over-your-own-radio)
 - [From the Java SDK](#from-the-java-sdk)
 - [Documentation](#documentation)
 - [Community](#community)
@@ -88,9 +89,28 @@ Peer-to-peer networking runs over pinc. A node binds one UDP `ip:port` (`listeni
 
 `DefraNode` is the main SDK entry point. Its methods return the JSON strings DefraDB answers with, and raise `DefraException` when a native operation fails. Close a node with `close()`, or use it as a context manager as above.
 
+## Sync over your own radio
+
+Nearby nodes can reach each other with no network at all, over local links: byte channels a radio opens, such as Bluetooth LE L2CAP channels. The SDK ships no radio. Implement `DefraLinkHost` over yours and set it on the node's options; it starts and stops with the node:
+
+```python
+options = DefraNodeInitOptions()
+options.disable_p2p = False
+options.link_host = MyRadio()  # a DefraLinkHost
+node = DefraNode(options)
+```
+
+The node decides which devices get a link, proves who is on the other end, and runs its P2P connection over the link like any other path. The host finds devices, opens and accepts channels, and moves bytes:
+
+- The node gives the host a `DefraLinkEvents` in `attach`, where it reports the devices it discovers and loses, and the bytes its links receive.
+- The host names each link with a handle of its own, never reused. It reports a link it opened for the node with `opened` and one the other device opened with `accepted`, once the channel can take bytes; when either returns `False`, it closes the channel.
+- `open`, `send`, `close` and `resume` run on DefraDB's network thread: they only queue work for the host's own threads, and must not call DefraDB. `send` returns whether the bytes were queued.
+
+`max_links` caps the links open at once, and `get_peer_details` names a peer reached over a link with `"path":"link"`. [test/defra_links_test.py](test/defra_links_test.py) joins two nodes over an in-memory radio.
+
 ## From the Java SDK
 
-Every Java class has a Python class of the same name, and every Java method a Python method with the same parameters in the same order:
+Every Java class has a Python class of the same name, except the Android-only ones (`DefraProximity`, `DefraNetworkWatch`), and every Java method a Python method with the same parameters in the same order:
 
 | Java | Python |
 | --- | --- |
@@ -101,6 +121,7 @@ Every Java class has a Python class of the same name, and every Java method a Py
 | `collection.VersionID()` | `collection.version_id()` |
 | `CompletableFuture<String> executeQueryAsync(...)` | `concurrent.futures.Future` from `execute_query_async(...)` |
 | `String[] docIDs` | a list of strings |
+| `events.received(link, buffer, offset, length)` | `events.received(link, memoryview(buffer)[offset:offset + length])` |
 | a lambda for `DefraRemoteSigner` or `DefraReplicationFilter` | a subclass, or a plain function with the same parameters |
 
 Java's overloads become optional arguments: the overload without an identity is the same method with `identity` left out, which defaults to `None`. The sync methods take their timeout in milliseconds as an `int`; a Go duration string such as `"30s"` still works, with a `DeprecationWarning`, as Java's deprecated `String` overloads do.

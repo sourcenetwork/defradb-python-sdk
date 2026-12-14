@@ -9,11 +9,12 @@
 # licenses/APL.txt.
 
 """What DefraDB calls back into: pending asynchronous queries, remote signers,
-replication filters and peer keyrings, each under a numeric handle passed to
-the C API and back. DefraDB calls these functions on its own threads, which
+replication filters, peer keyrings and link hosts, each under a numeric handle
+passed to the C API and back. DefraDB calls these functions on its own threads, which
 must not wait on application code, so anything slow (completing a future,
 signing) moves to an SDK thread first. Replication filters and peer keyrings
-answer synchronously, so they run on DefraDB's thread and must be quick."""
+answer synchronously, so they run on DefraDB's thread and must be quick, as do
+link hosts, which only queue what they are asked."""
 
 from __future__ import annotations
 
@@ -286,3 +287,78 @@ def _on_keyring_set(context, name, key, key_len):
 
 ON_KEYRING_GET = _field_type(_capi.DefraNodeInitOptions, "peer_keyring_get")(_on_keyring_get)
 ON_KEYRING_SET = _field_type(_capi.DefraNodeInitOptions, "peer_keyring_set")(_on_keyring_set)
+
+
+# -----------------------------------------------------------------------------
+# Link hosts
+# -----------------------------------------------------------------------------
+
+_link_hosts: Dict[int, object] = {}
+
+
+def link_host(host) -> int:
+    """A handle for ``host``, kept until :func:`release_link_host` after its
+    node closes."""
+    handle = _handle()
+    with _lock:
+        _link_hosts[handle] = host
+    return handle
+
+
+def release_link_host(handle: int) -> None:
+    with _lock:
+        _link_hosts.pop(handle, None)
+
+
+def _link_host(context):
+    with _lock:
+        return _link_hosts.get(context)
+
+
+# These run on DefraDB's network thread, which never waits: the host promises
+# to return at once. A host that raises loses that call only.
+
+
+def _on_link_open(context, request, device):
+    try:
+        host = _link_host(context)
+        if host is not None:
+            host.open(request, device)
+    except BaseException:
+        pass  # The node's open request times out by itself.
+
+
+def _on_link_send(context, link, data, length):
+    # 1 when the host queued the bytes. Any failure drops them, as a full
+    # queue does.
+    try:
+        host = _link_host(context)
+        if host is None:
+            return 0
+        return 1 if host.send(link, ctypes.string_at(data, length) if length else b"") else 0
+    except BaseException:
+        return 0
+
+
+def _on_link_close(context, link):
+    try:
+        host = _link_host(context)
+        if host is not None:
+            host.close(link)
+    except BaseException:
+        pass  # Nothing to report: the link stays until the host closes it.
+
+
+def _on_link_resume(context, link):
+    try:
+        host = _link_host(context)
+        if host is not None:
+            host.resume(link)
+    except BaseException:
+        pass  # The node asks again the next time the link is full.
+
+
+ON_LINK_OPEN = _field_type(_capi.DefraNodeInitOptions, "link_host_open")(_on_link_open)
+ON_LINK_SEND = _field_type(_capi.DefraNodeInitOptions, "link_host_send")(_on_link_send)
+ON_LINK_CLOSE = _field_type(_capi.DefraNodeInitOptions, "link_host_close")(_on_link_close)
+ON_LINK_RESUME = _field_type(_capi.DefraNodeInitOptions, "link_host_resume")(_on_link_resume)
