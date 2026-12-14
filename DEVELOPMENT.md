@@ -36,13 +36,16 @@ After a build, the source tree is usable as is: `PYTHONPATH=src python3 ...` imp
 
 ## Tests
 
-CI builds the library on macOS and Linux and runs both tests:
+CI builds the library on macOS and Linux and runs the tests:
 
 ```shell
 export PYTHONPATH=src
 
 # Smoke test: creates and closes an in-memory node
 python3 test/defra_test.py
+
+# Links test: connects two nodes over an in-memory radio
+python3 test/defra_links_test.py
 
 # API test: exercises every SDK call on in-memory nodes
 DEFRA_ALLOW_NON_GO_VERIFIABLE_SIGNING=1 python3 test/defra_api_test.py

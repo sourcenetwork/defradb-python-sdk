@@ -8,16 +8,19 @@
 # by the Apache License, Version 2.0, included in the file
 # licenses/APL.txt.
 
-"""DefraRemoteSigner, DefraReplicationFilter and DefraPeerKeyring.
+"""DefraRemoteSigner, DefraReplicationFilter, DefraPeerKeyring and DefraLinkHost.
 
 The first two are single-method interfaces, as in the Java SDK. Wherever the
 SDK takes one, it also takes a plain function with the same parameters, as
-Java takes a lambda. DefraPeerKeyring has two methods, so it is always an
-instance.
+Java takes a lambda. DefraPeerKeyring and DefraLinkHost have several methods,
+so each is always an instance.
 """
 
 from abc import ABC, abstractmethod
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from .links import DefraLinkEvents
 
 
 class DefraRemoteSigner(ABC):
@@ -98,4 +101,90 @@ class DefraPeerKeyring(ABC):
 
         :param name: the key's name, for example ``peer-key``
         :param key: the key's bytes
+        """
+
+
+class DefraLinkHost(ABC):
+    """A radio that opens byte channels to nearby devices, such as Bluetooth
+    LE L2CAP channels, which a node runs P2P over as local links.
+
+    Set one as :attr:`DefraNodeInitOptions.link_host`. The node decides which
+    devices get a link, proves who is on the other end, and frames its
+    traffic: the host only finds devices, opens and accepts channels, and
+    moves bytes. It reports what the radio does to the
+    :class:`DefraLinkEvents` it is given in :meth:`attach`.
+
+    The host names each link with a handle of its own, an integer from 0 to
+    2**64 - 1 that it never reuses (a counter will do), and reports it with
+    :meth:`DefraLinkEvents.opened` or :meth:`DefraLinkEvents.accepted` once
+    the channel can take bytes. The node names only handles it was given.
+
+    DefraDB calls :meth:`open`, :meth:`send`, :meth:`close` and
+    :meth:`resume` on its network thread: each must return at once, be
+    thread-safe, and must not call DefraDB (the node or
+    :class:`DefraLinkEvents`) before it returns. Do that work on the host's
+    own threads. An exception one of them raises is dropped, and loses that
+    call only.
+    """
+
+    @abstractmethod
+    def attach(self, events: "DefraLinkEvents") -> None:
+        """The node has started: report to ``events`` from now on.
+
+        Called on the thread that constructs the node, which may call
+        DefraDB. An exception closes the node and fails its construction.
+
+        :param events: where the radio's events go
+        """
+
+    @abstractmethod
+    def detach(self) -> None:
+        """The node is closing: stop the radio and close every channel.
+
+        Nothing reported after this returns reaches the node. Called on the
+        thread that closes the node, which may call DefraDB. The node closes
+        even if this raises.
+        """
+
+    @abstractmethod
+    def open(self, request: int, device: int) -> None:
+        """Opens a channel to ``device``, a token the host gave in
+        :meth:`DefraLinkEvents.discovered`.
+
+        Answer later, from another thread, with
+        :meth:`DefraLinkEvents.opened` naming ``request``, or
+        :meth:`DefraLinkEvents.open_failed`.
+
+        :param request: the open request, named again in the answer
+        :param device: the device to open a channel to
+        """
+
+    @abstractmethod
+    def send(self, link: int, data: bytes) -> bool:
+        """Queues ``data`` on ``link``, without blocking.
+
+        It may name a link whose :meth:`DefraLinkEvents.opened` or
+        :meth:`DefraLinkEvents.accepted` has not returned yet.
+
+        :param link: the link's handle
+        :param data: the bytes to send
+        :returns: whether the bytes were queued; ``False`` when the link's
+            queue is full or the link is gone, and the bytes are dropped
+        """
+
+    @abstractmethod
+    def close(self, link: int) -> None:
+        """Closes ``link``; report it with :meth:`DefraLinkEvents.closed`
+        once it is.
+
+        :param link: the link's handle
+        """
+
+    @abstractmethod
+    def resume(self, link: int) -> None:
+        """The node has room again for what ``link`` receives, after
+        :meth:`DefraLinkEvents.received` answered
+        :attr:`DefraLinkEvents.RECEIVED_FULL`.
+
+        :param link: the link's handle
         """

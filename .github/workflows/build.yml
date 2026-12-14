@@ -116,6 +116,10 @@ jobs:
         working-directory: test
         run: python defra_test.py
 
+      - name: Test local links
+        working-directory: test
+        run: python -X dev defra_links_test.py
+
       # The remote-signer check signs blocks with P-256, which defradb.rs
       # refuses by default because Go peers cannot verify ES256 block signatures.
       - name: Test SDK API

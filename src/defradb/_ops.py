@@ -16,10 +16,21 @@ collection belongs to; the C API takes any of them."""
 
 from __future__ import annotations
 
+import ctypes
 from typing import Optional
 
 from . import _capi
-from ._callbacks import ON_KEYRING_GET, ON_KEYRING_SET, ON_QUERY_RESULT, ON_REPLICATION_FILTER, ON_SIGN
+from ._callbacks import (
+    ON_KEYRING_GET,
+    ON_KEYRING_SET,
+    ON_LINK_CLOSE,
+    ON_LINK_OPEN,
+    ON_LINK_RESUME,
+    ON_LINK_SEND,
+    ON_QUERY_RESULT,
+    ON_REPLICATION_FILTER,
+    ON_SIGN,
+)
 from ._native import (
     Buffers,
     C,
@@ -367,7 +378,9 @@ def view_refresh(target, options, identity) -> DefraResult:
 # -----------------------------------------------------------------------------
 
 
-def node_new(options: DefraNodeInitOptions, replication_filter: int, peer_keyring: int = 0) -> DefraHandleResult:
+def node_new(
+    options: DefraNodeInitOptions, replication_filter: int, peer_keyring: int = 0, link_host: int = 0
+) -> DefraHandleResult:
     with Buffers() as buffers:
         o = options
         opts = _capi.DefraNodeInitOptions()
@@ -432,6 +445,13 @@ def node_new(options: DefraNodeInitOptions, replication_filter: int, peer_keyrin
             opts.peer_keyring_get = ON_KEYRING_GET
             opts.peer_keyring_set = ON_KEYRING_SET
             opts.peer_keyring_context = peer_keyring
+        if link_host != 0:
+            opts.link_host_open = ON_LINK_OPEN
+            opts.link_host_send = ON_LINK_SEND
+            opts.link_host_close = ON_LINK_CLOSE
+            opts.link_host_resume = ON_LINK_RESUME
+            opts.link_host_context = link_host
+        opts.max_links = o.max_links
 
         return handle_result(sized(C.defra_node_new_sized, opts), "node_ptr", C.defra_new_node_result_free)
 
@@ -446,6 +466,42 @@ def node_options(node: int) -> DefraResult:
 
 def version_get(full: bool, json: bool) -> DefraResult:
     return result(sized(C.defra_version_get_sized, _capi.DefraVersionOptions(full=_b(full), json=_b(json))))
+
+
+# -----------------------------------------------------------------------------
+# Local links
+# -----------------------------------------------------------------------------
+
+
+def link_discovered(node: int, device: int, peer_id: str) -> None:
+    C.defra_link_discovered(node, device, utf8(peer_id))
+
+
+def link_lost(node: int, device: int) -> None:
+    C.defra_link_lost(node, device)
+
+
+def link_opened(node: int, request: int, link: int) -> bool:
+    return C.defra_link_open_succeeded(node, request, link) != 0
+
+
+def link_accepted(node: int, device: int, link: int) -> bool:
+    return C.defra_link_accepted(node, device, link) != 0
+
+
+def link_open_failed(node: int, request: int) -> None:
+    C.defra_link_open_failed(node, request)
+
+
+def link_received(node: int, link: int, data) -> int:
+    # Through memoryview, since bytes(n) of an int would be n zero bytes.
+    data = data if isinstance(data, bytes) else memoryview(data).tobytes()
+    pointer = ctypes.cast(ctypes.c_char_p(data), ctypes.POINTER(ctypes.c_uint8))
+    return C.defra_link_received(node, link, pointer, len(data))
+
+
+def link_closed(node: int, link: int) -> None:
+    C.defra_link_closed(node, link)
 
 
 # -----------------------------------------------------------------------------
