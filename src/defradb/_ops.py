@@ -393,6 +393,7 @@ def node_new(
         opts.in_memory = _b(o.in_memory)
         opts.disable_p2p = _b(o.disable_p2p)
         opts.enable_node_acp = _b(o.enable_node_acp)
+        opts.enable_development = _b(o.enable_development)
         opts.max_transaction_retries = o.max_transaction_retries
 
         opts.store_type = utf8(o.store_type)
