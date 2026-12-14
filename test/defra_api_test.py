@@ -286,7 +286,7 @@ def main():
 def subscription_order(node):
     """One subscription's callbacks run in order and one at a time, a callback
     that raises is logged and loses only its own event, and nothing queued is
-    delivered after unsubscribe."""
+    delivered after unsubscribe or close."""
     ok("add_collection Ordered", lambda: node.add_collection("type Ordered { n: Int }"))
     count = 12
     seen, overlaps, logged = [], [], []
@@ -352,6 +352,22 @@ def subscription_order(node):
     release.set()
     time.sleep(0.2)
     check("nothing is delivered after unsubscribe", len(late) == 1, late)
+
+    # The same, until after the node closes.
+    started.clear()
+    release.clear()
+    late.clear()
+    closing = DefraNode(in_memory())
+    closing.add_collection("type Ordered { n: Int }")
+    closing.subscribe("subscription { Ordered { n } }", held)
+    for n in range(3):
+        closing.execute_query("mutation { add_Ordered(input: {n: %d}) { _docID } }" % n, "", "")
+    check("the held callback starts before close", started.wait(10), late)
+    time.sleep(0.2)
+    ok("close with events queued", closing.close)
+    release.set()
+    time.sleep(0.2)
+    check("nothing is delivered after close", len(late) == 1, late)
 
 
 def exercise_transaction(txn, collection, doc_id, owner):
