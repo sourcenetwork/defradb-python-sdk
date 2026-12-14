@@ -36,16 +36,17 @@ Key material (the store and searchable encryption keys, the P2P and Vera keys, a
 
 ## Callbacks
 
-Some calls hand DefraDB a C callback: asynchronous queries, remote signers (`DefraRemoteSigner`), and replication filters (`DefraReplicationFilter`). DefraDB invokes them on its own threads, which `ctypes` lets run Python by taking the GIL.
+Some calls hand DefraDB a C callback: asynchronous queries, remote signers (`DefraRemoteSigner`), replication filters (`DefraReplicationFilter`), peer keyrings (`DefraPeerKeyring`), and link hosts (`DefraLinkHost`). DefraDB invokes them on its own threads, which `ctypes` lets run Python by taking the GIL.
 
-- DefraDB receives numeric handles, never Python objects. `_callbacks.py` keeps the registries that map a handle back to its future, signer, or filter.
+- DefraDB receives numeric handles, never Python objects. `_callbacks.py` keeps the registries that map a handle back to its future, signer, filter, keyring, or link host.
 - No DefraDB thread waits for Python code. Query results are delivered to a `concurrent.futures.Future` on an SDK thread. Remote signing uses defradb.rs's asynchronous signer form: the callback returns immediately, the Python signer runs on an SDK thread, and its signature is handed back with `defra_remote_sign_complete`.
 - A replication filter runs on DefraDB's threads, as it must answer before the document is merged, and refuses the document if it raises.
+- A link host's callbacks run on DefraDB's network thread, which never waits: the host only queues each request for its own threads. The host names each link with a handle of its own and reports what its radio does through `DefraLinkEvents`, whose calls copy their arguments and return at once.
 - A registered remote signer stays referenced for the life of the process, because nodes keep signing through it after its identity handles are freed.
 
 ## Runtime lifecycle
 
-Constructing `DefraNode` loads `libdefradb` on first use, creates an embedded native node and retains its native handle. The node also owns a background dispatcher for subscription and event callbacks. Calling `DefraNode.close()`, or leaving its `with` block, stops that dispatcher, releases the native node, and releases its replication filter, so applications must close every node they create.
+Constructing `DefraNode` loads `libdefradb` on first use, creates an embedded native node and retains its native handle. The node also owns a background dispatcher for subscription and event callbacks. Calling `DefraNode.close()`, or leaving its `with` block, stops that dispatcher, detaches the link host, releases the native node, and releases its replication filter, peer keyring and link host, so applications must close every node they create.
 
 ## Source compatibility
 

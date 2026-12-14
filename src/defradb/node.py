@@ -21,6 +21,7 @@ from ._target import _pointer, _Target, _timeout, _value
 from .exceptions import DefraException
 from .identity import DefraIdentity
 from .interfaces import DefraRemoteSigner
+from .links import DefraLinkEvents
 from .options import DefraNodeInitOptions
 from .transaction import DefraTransaction
 
@@ -78,30 +79,46 @@ class DefraNode(_Target):
         # The keyring stays registered until the node closes: the node may
         # call it for as long as it runs.
         keyring_handle = _callbacks.keyring(options.peer_keyring) if options.peer_keyring is not None else 0
-        try:
-            result = _ops.node_new(options, filter_handle, keyring_handle)
-        except BaseException:
-            _callbacks.release_filter(filter_handle)
-            _callbacks.release_keyring(keyring_handle)
-            raise
-        if result.status != 0:
-            _callbacks.release_filter(filter_handle)
-            _callbacks.release_keyring(keyring_handle)
-            raise DefraException(result.error)
-        self._target = result.handle
+        link_host = options.link_host
+        link_host_handle = _callbacks.link_host(link_host) if link_host is not None else 0
         self._replication_filter = filter_handle
         self._peer_keyring = keyring_handle
+        self._link_host_handle = link_host_handle
+        try:
+            result = _ops.node_new(options, filter_handle, keyring_handle, link_host_handle)
+        except BaseException:
+            self._release_callbacks()
+            raise
+        if result.status != 0:
+            self._release_callbacks()
+            raise DefraException(result.error)
+        self._target = result.handle
+        self._link_host = link_host
+        self._link_events = DefraLinkEvents(self, self._target) if link_host is not None else None
         self._subscriptions: Dict[str, _Subscription] = {}
         self._subscriptions_lock = threading.Lock()
         self._callback_executor = ThreadPoolExecutor(thread_name_prefix="defra-subscription")
         self._dispatcher_running = threading.Event()
         self._dispatcher_running.set()
+        if link_host is not None:
+            try:
+                link_host.attach(self._link_events)
+            except BaseException:
+                self._link_events._invalidate()
+                _ops.node_close(self._target)
+                self._release_callbacks()
+                raise
         # Polls every subscription and hands each event to its callback on an
         # SDK thread.
         self._dispatcher = threading.Thread(
             target=self._dispatch, name="defra-subscription-dispatcher", daemon=True
         )
         self._dispatcher.start()
+
+    def _release_callbacks(self) -> None:
+        _callbacks.release_filter(self._replication_filter)
+        _callbacks.release_keyring(self._peer_keyring)
+        _callbacks.release_link_host(self._link_host_handle)
 
     def _dispatch(self) -> None:
         while self._dispatcher_running.is_set():
@@ -123,11 +140,20 @@ class DefraNode(_Target):
         """Closes the node and releases its native resources."""
         self._dispatcher_running.clear()
         self._callback_executor.shutdown(wait=False)
-        result = _ops.node_close(self._target)
+        # The radio stops first, so nothing it reports reaches a closed node.
+        # The node closes even if the radio fails to stop.
+        host, self._link_host = self._link_host, None
+        try:
+            if host is not None:
+                host.detach()
+        finally:
+            if self._link_events is not None:
+                self._link_events._invalidate()
+            result = _ops.node_close(self._target)
+            if result.status == 0:
+                self._release_callbacks()
         if result.status != 0:
             raise DefraException(result.error)
-        _callbacks.release_filter(self._replication_filter)
-        _callbacks.release_keyring(self._peer_keyring)
 
     def __enter__(self) -> "DefraNode":
         return self

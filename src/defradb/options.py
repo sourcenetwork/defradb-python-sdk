@@ -142,6 +142,12 @@ class DefraNodeInitOptions:
             without one, and a store that already holds a plaintext peer key
             is refused with one. ``p2p_private_key``, when set, wins and
             leaves the keyring alone.
+        link_host: A radio the node runs P2P over as local links to nearby
+            devices: a :class:`DefraLinkHost`, or ``None`` for none. It needs
+            P2P (``disable_p2p`` set to ``False``), and starts and stops with
+            the node.
+        max_links: Most local links open at once, 1 to 16; 0 for the default
+            (4).
     """
 
     __slots__ = (
@@ -192,6 +198,8 @@ class DefraNodeInitOptions:
         "rate_limit_rate",
         "replication_filter",
         "peer_keyring",
+        "link_host",
+        "max_links",
     )
 
     def __init__(self) -> None:
@@ -242,3 +250,5 @@ class DefraNodeInitOptions:
         self.rate_limit_rate = 0.0
         self.replication_filter = None
         self.peer_keyring = None
+        self.link_host = None
+        self.max_links = 0
