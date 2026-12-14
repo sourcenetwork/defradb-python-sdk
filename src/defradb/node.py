@@ -12,9 +12,11 @@
 
 from __future__ import annotations
 
+import logging
 import threading
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable, Dict, Optional, Sequence, Union
+from typing import Callable, Deque, Dict, Optional, Sequence, Union
 
 from . import _callbacks, _native, _ops
 from ._target import _pointer, _Target, _timeout, _value
@@ -26,6 +28,8 @@ from .options import DefraNodeInitOptions
 from .transaction import DefraTransaction
 
 Timeout = Union[int, str]
+
+_log = logging.getLogger("defradb")
 
 
 def _identity(result) -> DefraIdentity:
@@ -46,11 +50,49 @@ def _is_subscription_query(query: str) -> bool:
 
 
 class _Subscription:
-    __slots__ = ("handle", "callback")
+    """A subscription's callback and the events waiting for it. One pool
+    thread at a time works through the queue, so the callback sees events in
+    order and never runs twice at once; other subscriptions do not wait."""
+
+    __slots__ = ("handle", "callback", "_lock", "_events", "_draining", "_cancelled")
 
     def __init__(self, handle: str, callback: Callable[[str], None]):
         self.handle = handle
         self.callback = callback
+        self._lock = threading.Lock()
+        self._events: Deque[str] = deque()
+        self._draining = False
+        self._cancelled = False
+
+    def deliver(self, value: str, executor: ThreadPoolExecutor) -> None:
+        """Queues an event, and has ``executor`` work through the queue unless
+        one of its threads already is."""
+        with self._lock:
+            if self._cancelled:
+                return
+            self._events.append(value)
+            if self._draining:
+                return
+            self._draining = True
+        executor.submit(self._drain)
+
+    def cancel(self) -> None:
+        """Drops the events not yet handed to the callback, and any later one."""
+        with self._lock:
+            self._cancelled = True
+            self._events.clear()
+
+    def _drain(self) -> None:
+        while True:
+            with self._lock:
+                if not self._events:
+                    self._draining = False
+                    return
+                value = self._events.popleft()
+            try:
+                self.callback(value)
+            except BaseException:  # The next event is still delivered.
+                _log.exception("a subscription callback failed")
 
 
 class DefraNode(_Target):
@@ -129,9 +171,8 @@ class DefraNode(_Target):
                     poll = _ops.subscription_poll(sub.handle)
                     if poll.status != 0 or not poll.value:
                         break
-                    value = poll.value
                     try:
-                        self._callback_executor.submit(sub.callback, value)
+                        sub.deliver(poll.value, self._callback_executor)
                     except RuntimeError:
                         return
             threading.Event().wait(0.01)
@@ -460,6 +501,10 @@ class DefraNode(_Target):
     def subscribe(self, query: str, callback: Callable[[str], None]) -> str:
         """Subscribes to a GraphQL query and dispatches each result to a callback.
 
+        The callback gets results in order, one at a time: it must not wait
+        for a later result of the same subscription. An exception it raises is
+        logged to the ``defradb`` logger, and the next result still follows.
+
         :param query: a GraphQL subscription
         :param callback: called with each subscription result, on an SDK thread
         :returns: the subscription identifier, for :meth:`unsubscribe`
@@ -479,7 +524,8 @@ class DefraNode(_Target):
         self, names: str, callback: Callable[[str], None], identity: Optional[DefraIdentity] = None
     ) -> str:
         """Subscribes to node events, delivering each to ``callback`` on an SDK
-        thread. End it with :meth:`unsubscribe`.
+        thread, in order and one at a time, as for :meth:`subscribe`. End it
+        with :meth:`unsubscribe`.
 
         :param names: comma-separated event names
         :param callback: receives each event as JSON
@@ -494,13 +540,15 @@ class DefraNode(_Target):
         return result.value
 
     def unsubscribe(self, id: str) -> None:
-        """Cancels a query or event subscription.
+        """Cancels a query or event subscription. Events not yet handed to its
+        callback are dropped; a callback already running finishes.
 
         :param id: the subscription identifier
         """
         with self._subscriptions_lock:
             sub = self._subscriptions.pop(id, None)
         if sub is not None:
+            sub.cancel()
             _value(_ops.subscription_close(id))
 
     # -------------------------------------------------------------------------

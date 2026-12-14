@@ -19,6 +19,7 @@ Run: python3 test/defra_api_test.py (with the SDK installed or on PYTHONPATH).
 
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -224,6 +225,7 @@ def main():
     check("subscription delivers an event", event.wait(10), "no event within 10s")
     ok("unsubscribe", lambda: node.unsubscribe(subscription))
     refuses("subscribe refuses a query", "not a subscription", lambda: node.subscribe("{ User { name } }", on_event))
+    subscription_order(node)
 
     # Indexes.
     ok("new_index", lambda: node.new_index("by_name", "name", False, users()))
@@ -279,6 +281,77 @@ def main():
     rust_additions(node, owner, collection)
     pinc_options()
     rest(node, doc_id)
+
+
+def subscription_order(node):
+    """One subscription's callbacks run in order and one at a time, a callback
+    that raises is logged and loses only its own event, and nothing queued is
+    delivered after unsubscribe."""
+    ok("add_collection Ordered", lambda: node.add_collection("type Ordered { n: Int }"))
+    count = 12
+    seen, overlaps, logged = [], [], []
+    running = threading.Lock()
+    finished = threading.Event()
+
+    class Log(logging.Handler):
+        def emit(self, record):
+            logged.append(record)
+
+    def slow_first(value):
+        if not running.acquire(blocking=False):
+            overlaps.append(value)
+            return
+        try:
+            n = int(re.search(r'"n":\s*(\d+)', value).group(1))
+            # The earlier the event the slower its callback, so events handed
+            # to several threads would finish out of order.
+            time.sleep(0.005 * (count - n))
+            seen.append(n)
+            if n == count - 1:
+                finished.set()
+            if n == 3:
+                raise ValueError("a failing callback")
+        finally:
+            running.release()
+
+    def add(n):
+        node.execute_query("mutation { add_Ordered(input: {n: %d}) { _docID } }" % n, "", "")
+
+    log = Log()
+    logger = logging.getLogger("defradb")
+    logger.addHandler(log)
+    logger.propagate = False
+    try:
+        subscription = node.subscribe("subscription { Ordered { n } }", slow_first)
+        for n in range(count):
+            add(n)
+        check("every ordered event is delivered", finished.wait(10), seen)
+        node.unsubscribe(subscription)
+        check("callbacks run in order", seen == list(range(count)), seen)
+        check("callbacks do not overlap", not overlaps, overlaps)
+        check("a failing callback is logged", len(logged) == 1 and logged[0].exc_info is not None, logged)
+    finally:
+        logger.removeHandler(log)
+        logger.propagate = True
+
+    # The first callback holds the rest in the queue until after unsubscribe.
+    started, release = threading.Event(), threading.Event()
+    late = []
+
+    def held(value):
+        late.append(value)
+        started.set()
+        release.wait(10)
+
+    subscription = node.subscribe("subscription { Ordered { n } }", held)
+    for n in range(3):
+        add(100 + n)
+    check("the held callback starts", started.wait(10), late)
+    time.sleep(0.2)
+    node.unsubscribe(subscription)
+    release.set()
+    time.sleep(0.2)
+    check("nothing is delivered after unsubscribe", len(late) == 1, late)
 
 
 def exercise_transaction(txn, collection, doc_id, owner):
