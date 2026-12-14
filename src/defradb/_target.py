@@ -125,6 +125,9 @@ class _Target:
     ) -> None:
         """Exports the current data, or a subset of it, to a file.
 
+        Only a node in development mode
+        (:attr:`DefraNodeInitOptions.enable_development`) allows it.
+
         :param filepath: path to the file to export to
         :param collections: names of the collections to export; all
             collections are exported if empty or None
@@ -136,6 +139,9 @@ class _Target:
 
     def basic_import(self, filepath: str) -> None:
         """Imports a JSON dataset from a file.
+
+        Only a node in development mode
+        (:attr:`DefraNodeInitOptions.enable_development`) allows it.
 
         :param filepath: path to the file to import, which must be accessible
             to the node
@@ -156,7 +162,9 @@ class _Target:
     def print_dump(self) -> None:
         """Logs the entire contents of the node's store.
 
-        It is likely unwise to call this on a large database.
+        It is likely unwise to call this on a large database. Only a node in
+        development mode (:attr:`DefraNodeInitOptions.enable_development`)
+        allows it.
         """
         _value(_ops.print_dump(self._target))
 

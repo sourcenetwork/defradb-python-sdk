@@ -67,6 +67,10 @@ class DefraNodeInitOptions:
         disable_api: Has no effect: the embedded node does not serve the HTTP
             API. Deprecated.
         enable_node_acp: Whether node access control is enabled.
+        enable_development: Whether the node runs in development mode, as
+            ``defradb start --development``: only then does it serve
+            ``print_dump``, ``basic_export``, ``basic_import`` and
+            ``acp_purge_nac``. Off by default.
         max_transaction_retries: Maximum number of retries per transaction;
             zero uses the DefraDB default.
         store_type: Store implementation: ``"regolith"`` (the default) or
@@ -160,6 +164,7 @@ class DefraNodeInitOptions:
         "disable_p2p",
         "disable_api",
         "enable_node_acp",
+        "enable_development",
         "max_transaction_retries",
         "store_type",
         "badger_file_size",
@@ -212,6 +217,7 @@ class DefraNodeInitOptions:
         self.disable_p2p = True
         self.disable_api = True
         self.enable_node_acp = False
+        self.enable_development = False
         self.max_transaction_retries = 0
         self.store_type = ""
         self.badger_file_size = 0
