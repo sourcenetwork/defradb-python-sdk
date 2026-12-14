@@ -162,7 +162,8 @@ class DefraNode(_Target):
 
     def acp_purge_nac(self, identity: Optional[DefraIdentity] = None) -> str:
         """Removes every node access control relationship. DefraDB allows it
-        in development mode only, for an admin."""
+        in development mode only
+        (:attr:`DefraNodeInitOptions.enable_development`), for an admin."""
         return _value(_ops.acp_nac_purge(self._target, _pointer(identity)))
 
     # -------------------------------------------------------------------------
