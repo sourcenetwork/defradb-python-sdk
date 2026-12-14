@@ -650,6 +650,18 @@ def rust_additions(node, owner, collection):
         refuses("basic_import out of development mode", "development mode", lambda: plain.basic_import(path))
         ok("close plain node", plain.close)
 
+    # A node whose node access control is owned by a DID it holds no key for.
+    owned = ok("new DefraNode with a NAC owner", lambda: DefraNode(in_memory(node_acp_owner=owner_did)))
+    if owned is not None:
+        status = ok("acp_get_nac_status with a NAC owner", lambda: owned.acp_get_nac_status(owner))
+        check("a NAC owner enables NAC", contains(status, "enabled"), status)
+        ok("close NAC owner node", owned.close)
+
+    # A node with no query time limit.
+    untimed = ok("new DefraNode with no query timeout", lambda: DefraNode(in_memory(query_timeout_secs=-1)))
+    if untimed is not None:
+        ok("close untimed node", untimed.close)
+
     # Node access control purge.
     nac_node = ok("new DefraNode with NAC for purge", lambda: DefraNode(
         in_memory(enable_node_acp=True, identity=owner, enable_development=True)))

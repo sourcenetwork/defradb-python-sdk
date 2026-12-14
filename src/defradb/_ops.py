@@ -453,6 +453,8 @@ def node_new(
             opts.link_host_resume = ON_LINK_RESUME
             opts.link_host_context = link_host
         opts.max_links = o.max_links
+        opts.query_timeout_secs = o.query_timeout_secs
+        opts.node_acp_owner = utf8(o.node_acp_owner)
 
         return handle_result(sized(C.defra_node_new_sized, opts), "node_ptr", C.defra_new_node_result_free)
 

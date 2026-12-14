@@ -25,4 +25,4 @@ packages = ["defradb"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-defradb = ["_lib/*.so", "_lib/*.dylib"]
+defradb = ["_lib/*.so", "_lib/*.dylib", "py.typed"]
