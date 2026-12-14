@@ -46,7 +46,7 @@ Some calls hand DefraDB a C callback: asynchronous queries, remote signers (`Def
 
 ## Runtime lifecycle
 
-Constructing `DefraNode` loads `libdefradb` on first use, creates an embedded native node and retains its native handle. The node also owns a background dispatcher for subscription and event callbacks. Calling `DefraNode.close()`, or leaving its `with` block, stops that dispatcher, detaches the link host, releases the native node, and releases its replication filter, peer keyring and link host, so applications must close every node they create.
+Constructing `DefraNode` loads `libdefradb` on first use, creates an embedded native node and retains its native handle. The node also owns a background dispatcher for subscription and event callbacks. It queues events per subscription, and one thread at a time works through each queue, so a callback gets its events in order and never overlaps itself, while a slow one does not hold up other subscriptions. Calling `DefraNode.close()`, or leaving its `with` block, stops that dispatcher, detaches the link host, releases the native node, and releases its replication filter, peer keyring and link host, so applications must close every node they create.
 
 ## Source compatibility
 
