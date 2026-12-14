@@ -178,8 +178,14 @@ class DefraNode(_Target):
             threading.Event().wait(0.01)
 
     def close(self) -> None:
-        """Closes the node and releases its native resources."""
+        """Closes the node and releases its native resources. Subscription
+        events not yet handed to their callback are dropped; a callback
+        already running finishes."""
         self._dispatcher_running.clear()
+        with self._subscriptions_lock:
+            subscriptions = list(self._subscriptions.values())
+        for sub in subscriptions:
+            sub.cancel()
         self._callback_executor.shutdown(wait=False)
         # The radio stops first, so nothing it reports reaches a closed node.
         # The node closes even if the radio fails to stop.
