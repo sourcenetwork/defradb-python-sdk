@@ -142,7 +142,7 @@ def latch():
 
 
 def main():
-    node = ok("new DefraNode", lambda: DefraNode(in_memory()))
+    node = ok("new DefraNode", lambda: DefraNode(in_memory(enable_development=True)))
     if node is None:
         report()
 
@@ -638,8 +638,21 @@ def rust_additions(node, owner, collection):
     refuses("profiling_start", "profiling", lambda: DefraNode.profiling_start(trace))
     refuses("profiling_stop", "profiling", DefraNode.profiling_stop)
 
+    # Out of development mode, the development-only calls are refused.
+    plain = ok("new DefraNode out of development mode", lambda: DefraNode(in_memory()))
+    if plain is not None:
+        path = os.path.join(tempfile.mkdtemp(), "plain.json")
+        refuses("print_dump out of development mode", "development mode", plain.print_dump)
+        refuses("basic_export out of development mode", "development mode", lambda: plain.basic_export(path))
+        # A real file: the import opens it before it checks the mode.
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")
+        refuses("basic_import out of development mode", "development mode", lambda: plain.basic_import(path))
+        ok("close plain node", plain.close)
+
     # Node access control purge.
-    nac_node = ok("new DefraNode with NAC for purge", lambda: DefraNode(in_memory(enable_node_acp=True, identity=owner)))
+    nac_node = ok("new DefraNode with NAC for purge", lambda: DefraNode(
+        in_memory(enable_node_acp=True, identity=owner, enable_development=True)))
     if nac_node is not None:
         ok("acp_purge_nac", lambda: nac_node.acp_purge_nac(owner))
         ok("close NAC purge node", nac_node.close)
