@@ -12,7 +12,11 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import TYPE_CHECKING, Callable, Optional, Union
+
+if TYPE_CHECKING:
+    from .identity import DefraIdentity
+    from .interfaces import DefraLinkHost, DefraPeerKeyring, DefraReplicationFilter
 
 
 class DefraCollectionOptions:
@@ -152,6 +156,15 @@ class DefraNodeInitOptions:
             the node.
         max_links: Most local links open at once, 1 to 16; 0 for the default
             (4).
+        query_timeout_secs: Seconds a query or mutation may spend preparing
+            its inputs, and again on each attempt at running it; 0 for the
+            default (30), a negative value for no limit.
+        node_acp_owner: The DID that owns node access control, which the node
+            enables at startup without holding the owner's key, or ``None``
+            for none. Setting it enables node access control whatever
+            ``enable_node_acp`` says. The owner is set only the first time
+            node access control is set up on the store: a later start naming
+            another keeps the first one.
     """
 
     __slots__ = (
@@ -205,6 +218,8 @@ class DefraNodeInitOptions:
         "peer_keyring",
         "link_host",
         "max_links",
+        "query_timeout_secs",
+        "node_acp_owner",
     )
 
     def __init__(self) -> None:
@@ -212,7 +227,7 @@ class DefraNodeInitOptions:
         self.listening_addresses = ""
         self.replicator_retry_intervals = ""
         self.peers = ""
-        self.identity = None
+        self.identity: Optional[DefraIdentity] = None
         self.in_memory = False
         self.disable_p2p = True
         self.disable_api = True
@@ -254,7 +269,9 @@ class DefraNodeInitOptions:
         self.max_doc_sync_request_doc_ids = 0
         self.rate_limit_burst = 0
         self.rate_limit_rate = 0.0
-        self.replication_filter = None
-        self.peer_keyring = None
-        self.link_host = None
+        self.replication_filter: Union[DefraReplicationFilter, Callable[[str, str, str, str], bool], None] = None
+        self.peer_keyring: Optional[DefraPeerKeyring] = None
+        self.link_host: Optional[DefraLinkHost] = None
         self.max_links = 0
+        self.query_timeout_secs = 0
+        self.node_acp_owner: Optional[str] = None
