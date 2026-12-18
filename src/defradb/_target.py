@@ -22,8 +22,9 @@ the Java overloads without an identity do.
 from __future__ import annotations
 
 import json
+import warnings
 from concurrent.futures import Future
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Union
 
 from . import _callbacks, _ops
 from ._durations import timeout as _timeout
@@ -31,7 +32,7 @@ from ._native import DefraResult
 from .collection import DefraCollection
 from .exceptions import DefraException
 from .identity import DefraIdentity
-from .options import DefraCollectionOptions
+from .options import DefraBackupExportOptions, DefraBackupImportOptions, DefraCollectionOptions
 
 
 def _value(result: DefraResult) -> str:
@@ -42,6 +43,11 @@ def _value(result: DefraResult) -> str:
 
 def _pointer(identity: Optional[DefraIdentity]) -> int:
     return 0 if identity is None else identity.get_pointer()
+
+
+def _joined(values: Optional[Sequence[str]]) -> str:
+    """The comma-separated list the C API takes; empty for None or none."""
+    return ",".join(values) if values else ""
 
 
 def _purge_ids(doc_ids: Sequence[str]) -> str:
@@ -121,32 +127,83 @@ class _Target:
     # -------------------------------------------------------------------------
 
     def basic_export(
-        self, filepath: str, collections: Optional[Sequence[str]] = None, format: str = "", pretty: bool = False
+        self,
+        filepath: str,
+        collections: Union[None, Sequence[str], DefraBackupExportOptions] = None,
+        format: str = "",
+        pretty: bool = False,
     ) -> None:
-        """Exports the current data, or a subset of it, to a file.
+        """Exports a CAR block backup of the data, or of some collections, to
+        a file.
 
-        Only a node in development mode
-        (:attr:`DefraNodeInitOptions.enable_development`) allows it.
+        The file is written to ``<filepath>.temp`` as the export produces it,
+        and renamed to ``filepath`` once whole; a failed export leaves no
+        file. See :class:`DefraBackupExportOptions` for incremental backups,
+        encryption, and the permission an export needs. DefraDB refuses
+        backups in a transaction.
+
+        A plaintext export that reaches an encrypted document is refused
+        unless :attr:`DefraBackupExportOptions.include_keys` is set.
 
         :param filepath: path to the file to export to
-        :param collections: names of the collections to export; all
-            collections are exported if empty or None
-        :param format: export format, or an empty string for the default (JSON)
-        :param pretty: whether to pretty-print the output
+        :param collections: a :class:`DefraBackupExportOptions`, or the names
+            of the collections to export as a plaintext backup; every
+            collection is exported if empty or None
+        :param format: deprecated: empty or ``"car"``, the only format;
+            ``"json"`` is refused
+        :param pretty: deprecated: has no effect, as a block backup has no
+            layout to choose
         """
-        names = ",".join(collections) if collections else ""
-        _value(_ops.backup_export(self._target, filepath, names, format, pretty))
+        if format or pretty:
+            warnings.warn(
+                "basic_export's format and pretty are deprecated: exports are CAR block backups",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+        if isinstance(collections, DefraBackupExportOptions):
+            options = collections
+        else:
+            options = DefraBackupExportOptions()
+            options.collections = list(collections) if collections else []
+        _value(
+            _ops.backup_export(
+                self._target,
+                filepath,
+                _pointer(options.identity),
+                _joined(options.collections),
+                format,
+                options.include_keys,
+                _joined(options.parents),
+                _joined(options.recipients),
+                options.passphrase_file,
+                options.identity_file,
+            )
+        )
 
-    def basic_import(self, filepath: str) -> None:
-        """Imports a JSON dataset from a file.
+    def basic_import(self, filepath: str, options: Optional[DefraBackupImportOptions] = None) -> None:
+        """Imports a CAR block backup from a file, decrypting it if it is
+        encrypted.
 
-        Only a node in development mode
-        (:attr:`DefraNodeInitOptions.enable_development`) allows it.
+        See :class:`DefraBackupImportOptions` for the keys an encrypted file
+        needs and the permission an import needs. DefraDB refuses backups in
+        a transaction.
 
         :param filepath: path to the file to import, which must be accessible
             to the node
+        :param options: the import's options, or None for a plaintext file
+            and no identity
         """
-        _value(_ops.backup_import(self._target, filepath))
+        if options is None:
+            options = DefraBackupImportOptions()
+        _value(
+            _ops.backup_import(
+                self._target,
+                filepath,
+                _pointer(options.identity),
+                options.identity_file,
+                options.passphrase_file,
+            )
+        )
 
     def verify_block_signature(
         self, key_type: str, public_key: str, cid: str, identity: Optional[DefraIdentity] = None
