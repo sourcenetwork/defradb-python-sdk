@@ -27,9 +27,12 @@ import sys
 import tempfile
 import threading
 import time
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 
 from defradb import (
+    DefraBackupExportOptions,
+    DefraBackupImportOptions,
     DefraCollectionOptions,
     DefraException,
     DefraNode,
@@ -449,23 +452,153 @@ def document_access_control(node, owner, reader):
         ok("close NAC node", nac_node.close)
 
 
+# An age X25519 test key pair, the one defradb.rs's own FFI backup tests use.
+AGE_RECIPIENT = "age1htyq3wktz602lkqacc0ewly7dcen4tpc36nk2xcc45sctlvka5wqtdmlcp"
+AGE_SECRET = "AGE-SECRET-KEY-1XZ2YJ5E8HV8L9K5G3NVM7324DLJQUL8X943DZ4Y7EF0Q6L5AQFKQC5T5GX"
+
+
+def export_options(**fields):
+    options = DefraBackupExportOptions()
+    for key, value in fields.items():
+        setattr(options, key, value)
+    return options
+
+
+def import_options(**fields):
+    options = DefraBackupImportOptions()
+    for key, value in fields.items():
+        setattr(options, key, value)
+    return options
+
+
+def write_file(path, text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def is_age_file(path):
+    with open(path, "rb") as f:
+        return f.read(len(b"age-encryption.org/")) == b"age-encryption.org/"
+
+
+def backups(node):
+    """CAR block backups: plain, encrypted to a recipient and with a
+    passphrase, imported into fresh nodes, and an incremental one over an
+    encrypted parent."""
+    directory = tempfile.mkdtemp(prefix="defra")
+    everything = os.path.join(directory, "all.car")
+    # The node holds an encrypted User document, so a plain export of
+    # everything needs its keys.
+    refuses("basic_export without the keys of an encrypted document", "plaintext encryption keys", lambda: node.basic_export(everything))
+    check(
+        "a refused basic_export leaves no file",
+        not os.path.exists(everything) and not os.path.exists(everything + ".temp"),
+        "left " + everything,
+    )
+    ok("basic_export with keys", lambda: node.basic_export(everything, export_options(include_keys=True)))
+    check("basic_export writes the file", os.path.exists(everything) and os.path.getsize(everything) > 0, "empty or missing " + everything)
+
+    ok("add_collection for backups", lambda: node.add_collection("type Imported { name: String }"))
+    ok("add_document for backups", lambda: node.add_document('{"name":"Zed"}', False, "", named("Imported")))
+
+    plain = os.path.join(directory, "plain.car")
+    ok("basic_export some collections", lambda: node.basic_export(plain, ["Imported"]))
+    check("a plain backup is not an age file", not is_age_file(plain), "age header in " + plain)
+    ok("basic_export some collections with options", lambda: node.basic_export(plain, export_options(collections=["Imported"])))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        refuses("basic_export as JSON", "unsupported export format", lambda: node.basic_export(plain, ["Imported"], "json"))
+    check("basic_export's format is deprecated", any(w.category is DeprecationWarning for w in caught), str([str(w.message) for w in caught]))
+
+    identity_file = os.path.join(directory, "key.txt")
+    write_file(identity_file, AGE_SECRET + "\n")
+    passphrase_file = os.path.join(directory, "passphrase.txt")
+    write_file(passphrase_file, "correct horse battery staple\n")
+    wrong_passphrase_file = os.path.join(directory, "wrong.txt")
+    write_file(wrong_passphrase_file, "not the passphrase\n")
+
+    to_recipient = os.path.join(directory, "recipient.car")
+    ok(
+        "basic_export to a recipient",
+        lambda: node.basic_export(to_recipient, export_options(collections=["Imported"], recipients=[AGE_RECIPIENT])),
+    )
+    check("a recipient's backup is an age file", is_age_file(to_recipient), "no age header in " + to_recipient)
+    with_passphrase = os.path.join(directory, "passphrase.car")
+    ok(
+        "basic_export with a passphrase",
+        lambda: node.basic_export(with_passphrase, export_options(collections=["Imported"], passphrase_file=passphrase_file)),
+    )
+    check("a passphrase backup is an age file", is_age_file(with_passphrase), "no age header in " + with_passphrase)
+
+    refuses(
+        "basic_export to a recipient and with a passphrase",
+        "not both",
+        lambda: node.basic_export(
+            os.path.join(directory, "both.car"), export_options(recipients=[AGE_RECIPIENT], passphrase_file=passphrase_file)
+        ),
+    )
+    refuses(
+        "basic_export to an invalid recipient",
+        "invalid age recipient",
+        lambda: node.basic_export(os.path.join(directory, "bad.car"), export_options(recipients=["age1notarecipient"])),
+    )
+
+    # An incremental export whose parent is encrypted opens it with the
+    # identity file.
+    refuses(
+        "basic_export over an encrypted parent without its key",
+        "the backup is encrypted",
+        lambda: node.basic_export(
+            os.path.join(directory, "nokey.car"), export_options(collections=["Imported"], parents=[to_recipient])
+        ),
+    )
+    ok(
+        "basic_export over an encrypted parent",
+        lambda: node.basic_export(
+            os.path.join(directory, "incremental.car"),
+            export_options(collections=["Imported"], parents=[to_recipient], identity_file=identity_file),
+        ),
+    )
+
+    by_identity = import_options(identity_file=identity_file)
+    restores("basic_import a plain backup", plain, None)
+    restores("basic_import a recipient's backup", to_recipient, by_identity)
+    restores("basic_import a passphrase backup", with_passphrase, import_options(passphrase_file=passphrase_file))
+    restore_refused("basic_import an encrypted backup without a key", to_recipient, None, "the backup is encrypted")
+    restore_refused(
+        "basic_import with the wrong passphrase", with_passphrase, import_options(passphrase_file=wrong_passphrase_file), "passphrase"
+    )
+    restore_refused("basic_import a plain backup with a key", plain, by_identity, "not encrypted")
+
+
+def restores(name, backup, options):
+    """Imports ``backup`` into a fresh development node and finds its document."""
+    fresh = ok(name + ": new node", lambda: DefraNode(in_memory(enable_development=True)))
+    if fresh is None:
+        return
+    try:
+        ok(name, lambda: fresh.basic_import(backup, options))
+        rows = ok(name + ": query", lambda: fresh.execute_query("{ Imported { name } }", "", ""))
+        check(name + " lands the document", contains(rows, "Zed"), rows)
+    finally:
+        fresh.close()
+
+
+def restore_refused(name, backup, options, expected):
+    fresh = ok(name + ": new node", lambda: DefraNode(in_memory(enable_development=True)))
+    if fresh is None:
+        return
+    try:
+        refuses(name, expected, lambda: fresh.basic_import(backup, options))
+    finally:
+        fresh.close()
+
+
 def rest(node, doc_id):
     before_delete = ok("query before delete_document", lambda: node.get_document(doc_id, False, users()))
     check("Alice is there before the end", contains(before_delete, "Alice"), before_delete)
 
-    # Backup and the dump.
-    directory = tempfile.mkdtemp(prefix="defra")
-    backup = os.path.join(directory, "backup.json")
-    ok("basic_export", lambda: node.basic_export(backup))
-    check("basic_export writes the file", os.path.exists(backup) and os.path.getsize(backup) > 0, "empty or missing " + backup)
-    ok("basic_export some collections", lambda: node.basic_export(backup, ["User"], "json", True))
-    ok("add_collection for import", lambda: node.add_collection("type Imported { name: String }"))
-    import_file = os.path.join(directory, "import.json")
-    with open(import_file, "w", encoding="utf-8") as f:
-        f.write('{"Imported": [{"name": "Zed"}]}')
-    ok("basic_import", lambda: node.basic_import(import_file))
-    imported = ok("query imported", lambda: node.execute_query("{ Imported { name } }", "", ""))
-    check("basic_import lands the document", contains(imported, "Zed"), imported)
+    backups(node)
     ok("print_dump", node.print_dump)
     reaches("verify_block_signature", lambda: node.verify_block_signature("secp256k1", "00", "bafy"))
 
@@ -733,7 +866,7 @@ def rust_additions(node, owner, collection):
         path = os.path.join(tempfile.mkdtemp(), "plain.json")
         refuses("print_dump out of development mode", "development mode", plain.print_dump)
         refuses("basic_export out of development mode", "development mode", lambda: plain.basic_export(path))
-        # A real file: the import opens it before it checks the mode.
+        # A real file, so only the mode can refuse the import.
         with open(path, "w", encoding="utf-8") as f:
             f.write("{}")
         refuses("basic_import out of development mode", "development mode", lambda: plain.basic_import(path))

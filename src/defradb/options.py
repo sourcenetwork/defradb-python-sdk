@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Callable, Optional, Union
+from typing import TYPE_CHECKING, Callable, List, Optional, Union
 
 if TYPE_CHECKING:
     from .identity import DefraIdentity
@@ -40,6 +40,96 @@ class DefraCollectionOptions:
         self.name: str = ""
         self.get_inactive: bool = False
         self.enable_signing: Optional[bool] = None
+
+
+class DefraBackupExportOptions:
+    """Options for :meth:`DefraNode.basic_export`, which writes a CAR block
+    backup.
+
+    Every attribute is optional: the defaults write a plaintext, full backup
+    of every collection as the node's own caller. A file may be encrypted
+    with age, either to ``recipients`` or with the passphrase in
+    ``passphrase_file``, never both. Whoever writes the file encrypts it, so
+    no key or passphrase is sent anywhere else.
+
+    With node access control the caller needs the ``backup-export``
+    permission; without it only a node in development mode exports. The
+    permission is checked before any file these options name is opened.
+
+    Attributes:
+        identity: The :class:`DefraIdentity` the export runs as, or ``None``
+            for none.
+        collections: Names of the collections to export; empty exports every
+            collection.
+        include_keys: Whether to write encrypted documents' keys into the
+            backup. A plaintext export that reaches an encrypted document is
+            refused without it, and the keys it writes are in plaintext. An
+            encrypted export (one with ``recipients`` or a
+            ``passphrase_file``) always includes them, protected by the
+            file's own encryption.
+        parents: Paths of the parent chain, full backup first, for an
+            incremental backup; empty writes a full one. Encrypted parents
+            are opened with ``identity_file`` or ``passphrase_file``.
+        recipients: age X25519 recipients (``age1...``) to encrypt the file
+            to as it is written; empty for none. Never set together with
+            ``passphrase_file``.
+        passphrase_file: Path of a file holding the passphrase that encrypts
+            the file as it is written, or ``None`` for none. Never set
+            together with ``recipients``. The same passphrase also opens
+            encrypted ``parents``. When none of ``recipients``, this and
+            ``identity_file`` is given, DefraDB takes the passphrase from the
+            process's ``DEFRA_BACKUP_PASSPHRASE`` instead, if it is set: in a
+            process with that variable, such an export is encrypted.
+        identity_file: Path of an age identity file (``AGE-SECRET-KEY-1...``
+            lines) that opens the parents of an incremental export when they
+            are encrypted, or ``None`` for none. When neither this nor
+            ``passphrase_file`` is given, DefraDB takes the parents' keys
+            from the process's ``DEFRA_BACKUP_IDENTITY`` or
+            ``DEFRA_BACKUP_PASSPHRASE``, if set. Only read when ``parents``
+            names a file.
+    """
+
+    def __init__(self) -> None:
+        self.identity: Optional[DefraIdentity] = None
+        self.collections: List[str] = []
+        self.include_keys: bool = False
+        self.parents: List[str] = []
+        self.recipients: List[str] = []
+        self.passphrase_file: Optional[str] = None
+        self.identity_file: Optional[str] = None
+
+
+class DefraBackupImportOptions:
+    """Options for :meth:`DefraNode.basic_import`, which restores a CAR block
+    backup.
+
+    Whether the file is encrypted is read from its first bytes. An encrypted
+    file needs the age identity it was encrypted to, or its passphrase; a
+    plaintext file is refused if either is named here. A key that cannot
+    open the file is refused before anything is written.
+
+    With node access control the caller needs the ``backup-import``
+    permission; without it only a node in development mode imports. The
+    permission is checked before any file these options name is opened.
+
+    Attributes:
+        identity: The :class:`DefraIdentity` the import runs as, or ``None``
+            for none.
+        identity_file: Path of an age identity file (``AGE-SECRET-KEY-1...``
+            lines) that opens an encrypted backup, or ``None`` for none. When
+            it is given, ``passphrase_file`` is not read. When neither this
+            nor a passphrase file is given, DefraDB takes the key from the
+            process's ``DEFRA_BACKUP_IDENTITY`` or, failing that,
+            ``DEFRA_BACKUP_PASSPHRASE``, if set. A key from the environment
+            never stops a plaintext file from importing.
+        passphrase_file: Path of a file holding the passphrase that opens an
+            encrypted backup, or ``None`` for none.
+    """
+
+    def __init__(self) -> None:
+        self.identity: Optional[DefraIdentity] = None
+        self.identity_file: Optional[str] = None
+        self.passphrase_file: Optional[str] = None
 
 
 class DefraNodeInitOptions:
@@ -73,8 +163,10 @@ class DefraNodeInitOptions:
         enable_node_acp: Whether node access control is enabled.
         enable_development: Whether the node runs in development mode, as
             ``defradb start --development``: only then does it serve
-            ``print_dump``, ``basic_export``, ``basic_import`` and
-            ``acp_purge_nac``. Off by default.
+            ``print_dump`` and ``acp_purge_nac``, and, on a node without node
+            access control, ``basic_export`` and ``basic_import`` (with it,
+            those need the ``backup-export`` and ``backup-import``
+            permissions instead). Off by default.
         max_transaction_retries: Maximum number of retries per transaction;
             zero uses the DefraDB default.
         store_type: Store implementation: ``"regolith"`` (the default) or
