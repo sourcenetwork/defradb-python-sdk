@@ -21,10 +21,12 @@ from .identity import DefraIdentity
 from .interfaces import DefraLinkHost, DefraPeerKeyring, DefraRemoteSigner, DefraReplicationFilter
 from .links import DefraLinkEvents
 from .node import DefraNode
-from .options import DefraCollectionOptions, DefraNodeInitOptions
+from .options import DefraBackupExportOptions, DefraBackupImportOptions, DefraCollectionOptions, DefraNodeInitOptions
 from .transaction import DefraTransaction
 
 __all__ = [
+    "DefraBackupExportOptions",
+    "DefraBackupImportOptions",
     "DefraCollection",
     "DefraCollectionOptions",
     "DefraException",

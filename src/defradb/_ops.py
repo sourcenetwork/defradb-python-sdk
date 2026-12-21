@@ -135,13 +135,37 @@ def action_list(target: int, identity: int) -> DefraResult:
 # -----------------------------------------------------------------------------
 
 
-def backup_export(target: int, filepath: str, collections: str, format: str, pretty: bool) -> DefraResult:
-    opts = _capi.DefraBackupExportOptions(collections=utf8(collections), format=utf8(format), pretty=_b(pretty))
+def backup_export(
+    target: int,
+    filepath: str,
+    identity: int,
+    collections: str,
+    format: str,
+    include_keys: bool,
+    parents: str,
+    recipients: str,
+    passphrase_file: Optional[str],
+    identity_file: Optional[str],
+) -> DefraResult:
+    opts = _capi.DefraBackupExportOptions(
+        identity=identity,
+        collections=utf8(collections),
+        format=utf8(format),
+        include_keys=_b(include_keys),
+        parents=utf8(parents),
+        recipients=utf8(recipients),
+        passphrase_file=utf8(passphrase_file),
+        identity_file=utf8(identity_file),
+    )
     return result(sized(C.defra_backup_export_sized, target, utf8(filepath), opts))
 
 
-def backup_import(target: int, filepath: str) -> DefraResult:
-    opts = _capi.DefraBackupImportOptions(identity=0)
+def backup_import(
+    target: int, filepath: str, identity: int, identity_file: Optional[str], passphrase_file: Optional[str]
+) -> DefraResult:
+    opts = _capi.DefraBackupImportOptions(
+        identity=identity, identity_file=utf8(identity_file), passphrase_file=utf8(passphrase_file)
+    )
     return result(sized(C.defra_backup_import_sized, target, utf8(filepath), opts))
 
 

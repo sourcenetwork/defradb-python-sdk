@@ -107,7 +107,10 @@ def peer_id(node):
     info = node.get_p2p_info()
     address = json.loads(info)[0]
     found, at, _ = address.partition("@")
-    check(at and len(found) == 64, "no P2P address in " + info)
+    # A peer id is a 64-hex key, which newer DefraDB prefixes with its key
+    # type (``04.<key>``); the whole id names the peer either way.
+    key = found.rpartition(".")[2]
+    check(at and len(key) == 64, "no P2P address in " + info)
     return found
 
 

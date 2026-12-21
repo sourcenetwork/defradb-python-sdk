@@ -138,3 +138,4 @@ Java's overloads become optional arguments: the overload without an identity is 
 Ask questions and share feedback in [Discord](https://source.network/discord) or [GitHub Discussions](https://github.com/sourcenetwork/defradb/discussions). Please report SDK-specific bugs in this repository's [issue tracker](https://github.com/sourcenetwork/defradb-python-sdk/issues).
 
 DefraDB and this SDK are part of the [Source](https://source.network) ecosystem.
+
